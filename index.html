@@ -5,34 +5,249 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>TD A-Frame</title>
     <script type="module" src="/src/main.js"></script>
+
+    <!-- Composant "dust" : génère plein de grains de poussière lumineuse qui flottent -->
+    <script type="module">
+      const A = window.AFRAME;
+      if (A) {
+        // Positions (x, z) des lampadaires : une partie de la poussière flotte dans leurs faisceaux
+        const LAMPS = [
+          [-2.1, -1.5], [-2.1, -5.5], [-2.1, -9.5], [-2.1, -13],
+          [2.1, -3.5], [2.1, -7.5], [2.1, -11.5],
+        ];
+        const COLORS = ["#FFC0D8", "#E8D0FF", "#FFD9B0", "#FFE8C8"];
+        const rand = (a, b) => a + Math.random() * (b - a);
+
+        A.registerComponent("dust", {
+          schema: { count: { type: "int", default: 180 } },
+          init: function () {
+            for (let i = 0; i < this.data.count; i++) {
+              let x, y, z;
+              if (Math.random() < 0.45) {
+                // Dans un faisceau de lampadaire
+                const [lx, lz] = LAMPS[Math.floor(Math.random() * LAMPS.length)];
+                x = lx + rand(-1.1, 1.1);
+                y = rand(0.3, 3.4);
+                z = lz + rand(-1.1, 1.1);
+              } else {
+                // Réparti dans toute la scène
+                x = rand(-6, 6);
+                y = rand(0.3, 4);
+                z = rand(1, -17);
+              }
+              const dx = rand(-0.5, 0.5);
+              const dy = rand(0.4, 1.2);
+              const dz = rand(-0.5, 0.5);
+              const dur = Math.round(rand(4000, 9000));
+              const r = rand(0.012, 0.035).toFixed(3);
+              const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+
+              const s = document.createElement("a-sphere");
+              s.setAttribute("position", `${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+              s.setAttribute("radius", r);
+              s.setAttribute("material", `shader: flat; color: ${color}`);
+              s.setAttribute(
+                "animation",
+                `property: position; from: ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}; ` +
+                  `to: ${(x + dx).toFixed(2)} ${(y + dy).toFixed(2)} ${(z + dz).toFixed(2)}; ` +
+                  `dir: alternate; loop: true; dur: ${dur}; delay: ${Math.round(rand(0, 3000))}; easing: easeInOutSine`
+              );
+              this.el.appendChild(s);
+            }
+          },
+        });
+      }
+    </script>
+
+    <!-- Composant "forest-path" : chemin de terre simple et sinueux, avec des pousses d'herbe -->
+    <script type="module">
+      const A = window.AFRAME;
+      if (A) {
+        const rand = (a, b) => a + Math.random() * (b - a);
+        const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+        const f = (n) => n.toFixed(2);
+
+        const Z0 = 1.5, Z1 = -14; // début et fin du chemin
+        const cx = (z) => 0.45 * Math.sin(z * 0.45) + 0.2 * Math.sin(z * 0.95 + 1); // axe sinueux
+        const hw = (z) => 1.1 + 0.2 * Math.sin(z * 0.7 + 2); // demi-largeur variable
+        const yawAt = (z) => (Math.atan((cx(z + 0.1) - cx(z)) / 0.1) * 180) / Math.PI;
+
+        const DIRT = "#4A3628"; // une seule couleur de terre : pas de taches
+        const GRASS = ["#2B4226", "#35502B", "#223620"];
+
+        A.registerComponent("forest-path", {
+          init: function () {
+            const add = (tag, attrs) => {
+              const e = document.createElement(tag);
+              for (const k in attrs) e.setAttribute(k, attrs[k]);
+              this.el.appendChild(e);
+            };
+
+            // 1. Terre : ellipses de même couleur qui se chevauchent le long de la courbe
+            let i = 0;
+            for (let z = Z0; z > Z1; z -= 0.45, i++) {
+              add("a-circle", {
+                position: `${f(cx(z))} ${(0.02 + i * 0.0003).toFixed(4)} ${f(z)}`,
+                rotation: `-90 ${f(yawAt(z))} 0`,
+                scale: `${f(hw(z))} 0.7 1`,
+                radius: 1,
+                segments: 16,
+                material: `color: ${DIRT}; roughness: 1; metalness: 0`,
+              });
+            }
+
+            // 2. Pousses d'herbe le long du chemin (3 brins par touffe)
+            for (let k = 0; k < 160; k++) {
+              const z = rand(Z1, Z0);
+              const s = Math.random() < 0.5 ? -1 : 1;
+              const x = cx(z) + s * (hw(z) + rand(0.05, 1));
+              for (let b = 0; b < 3; b++) {
+                const h = rand(0.15, 0.4);
+                add("a-cone", {
+                  position: `${f(x + rand(-0.06, 0.06))} ${f(h / 2)} ${f(z + rand(-0.06, 0.06))}`,
+                  rotation: `${f(rand(-15, 15))} 0 ${f(rand(-15, 15))}`,
+                  "radius-bottom": 0.03,
+                  "radius-top": 0,
+                  height: h,
+                  material: `color: ${pick(GRASS)}; roughness: 1`,
+                });
+              }
+            }
+          },
+        });
+      }
+    </script>
+
+    <!-- Shaders de lumière floue : les bords s'estompent progressivement, plus aucune forme nette -->
+    <script type="module">
+      const A = window.AFRAME;
+      if (A) {
+        const THREE = A.THREE;
+
+        // "beam" : sur un cône ou une sphère, la transparence tend vers 0 sur les bords (effet volumétrique)
+        A.registerShader("beam", {
+          schema: {
+            color: { type: "color", default: "#FFA878" },
+            intensity: { type: "number", default: 0.2 },
+            power: { type: "number", default: 2 },
+            fade: { type: "number", default: 1 }, // 1 = plus intense en haut qu'en bas
+          },
+          vertexShader: `
+            varying vec3 vN;
+            varying vec3 vV;
+            varying float vH;
+            void main() {
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vN = normalize(normalMatrix * normal);
+              vV = normalize(-mv.xyz);
+              vH = uv.y;
+              gl_Position = projectionMatrix * mv;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 color;
+            uniform float intensity;
+            uniform float power;
+            uniform float fade;
+            varying vec3 vN;
+            varying vec3 vV;
+            varying float vH;
+            void main() {
+              float f = pow(abs(dot(normalize(vN), normalize(vV))), power);
+              float v = mix(1.0, mix(0.08, 1.0, pow(vH, 1.3)), fade);
+              float a = f * v * intensity;
+              gl_FragColor = vec4(color, a);
+            }
+          `,
+          init: function (data) {
+            this.material = new THREE.ShaderMaterial({
+              uniforms: {
+                color: { value: new THREE.Color(data.color) },
+                intensity: { value: data.intensity },
+                power: { value: data.power },
+                fade: { value: data.fade },
+              },
+              vertexShader: this.vertexShader,
+              fragmentShader: this.fragmentShader,
+              transparent: true,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+              side: THREE.DoubleSide,
+            });
+          },
+          update: function (data) {
+            const u = this.material.uniforms;
+            u.color.value.set(data.color);
+            u.intensity.value = data.intensity;
+            u.power.value = data.power;
+            u.fade.value = data.fade;
+          },
+        });
+
+        // "pool" : sur un cercle, dégradé radial (centre lumineux, bord totalement transparent)
+        A.registerShader("pool", {
+          schema: {
+            color: { type: "color", default: "#FF9A70" },
+            intensity: { type: "number", default: 0.3 },
+            power: { type: "number", default: 2 },
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 color;
+            uniform float intensity;
+            uniform float power;
+            varying vec2 vUv;
+            void main() {
+              float d = clamp(length(vUv - 0.5) * 2.0, 0.0, 1.0);
+              float a = pow(1.0 - d, power) * intensity;
+              gl_FragColor = vec4(color, a);
+            }
+          `,
+          init: function (data) {
+            this.material = new THREE.ShaderMaterial({
+              uniforms: {
+                color: { value: new THREE.Color(data.color) },
+                intensity: { value: data.intensity },
+                power: { value: data.power },
+              },
+              vertexShader: this.vertexShader,
+              fragmentShader: this.fragmentShader,
+              transparent: true,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            });
+          },
+          update: function (data) {
+            const u = this.material.uniforms;
+            u.color.value.set(data.color);
+            u.intensity.value = data.intensity;
+            u.power.value = data.power;
+          },
+        });
+      }
+    </script>
   </head>
   <body>
-    <!-- Fond = brouillard : l'horizon se fond dans une brume rose-violette -->
+    <!-- Fond très sombre + brouillard exponentiel de la même couleur -->
     <a-scene
-      background="color: #8E3A86"
-      fog="type: exponential; color: #8E3A86; density: 0.10"
+      background="color: #0B0510"
+      fog="type: exponential; color: #0B0510; density: 0.05"
     >
-      <!-- ========== LUMIÈRES (4) ========== -->
-      <!-- Ambiante violette : donne la teinte générale -->
-      <a-light type="ambient" color="#8A4AB0" intensity="1.3"></a-light>
-      <!-- Contre-jour rose venant du fond : silhouettes sombres comme dans l'image -->
-      <a-light type="directional" color="#FF7AA8" intensity="1.4" position="0 8 -30"></a-light>
-      <!-- Lueur chaude au milieu du chemin -->
-      <a-light
-        type="point"
-        color="#FF9A8A"
-        intensity="12"
-        distance="12"
-        decay="2"
-        position="0 3 -6"
-        animation="property: light.intensity; from: 9; to: 14; dir: alternate; loop: true; dur: 3500; easing: easeInOutSine"
-      ></a-light>
-      <!-- Lueur rose devant l'escalier -->
-      <a-light type="point" color="#FF8AC8" intensity="14" distance="12" decay="2" position="0 2.5 -14"></a-light>
+      <!-- ========== LUMIÈRES : presque rien, tout vient des lampadaires ========== -->
+      <!-- Ambiante quasi noire : juste de quoi deviner les formes -->
+      <a-light type="ambient" color="#2A1840" intensity="0.25"></a-light>
+      <!-- Contre-jour très faible venant du soleil, au fond -->
+      <a-light type="directional" color="#FF7AA8" intensity="0.35" position="0 8 -30"></a-light>
 
-      <!-- ========== "SOLEIL" LOIN DANS LA BRUME (fog: false = reste visible) ========== -->
-      <a-circle position="0 7 -55" radius="16" material="shader: flat; color: #FF7AA0; fog: false; transparent: true; opacity: 0.35"></a-circle>
-      <a-circle position="0 7 -54" radius="8" material="shader: flat; color: #FFC0B0; fog: false; transparent: true; opacity: 0.6"></a-circle>
+      <!-- ========== "SOLEIL" LOIN DANS LA BRUME (discret, fog: false = reste visible) ========== -->
+      <a-circle position="0 7 -55" radius="16" material="shader: pool; color: #FF7AA0; intensity: 0.15; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
+      <a-circle position="0 7 -54" radius="8" material="shader: pool; color: #FFC0B0; intensity: 0.35; power: 2.5; transparent: true; depthWrite: false; blending: additive"></a-circle>
 
       <!-- ========== SOL : sombre et légèrement brillant ========== -->
       <a-plane
@@ -40,79 +255,120 @@
         rotation="-90 0 0"
         width="60"
         height="60"
-        material="color: #2D1E38; roughness: 0.35; metalness: 0.2"
+        material="color: #1A1022; roughness: 0.35; metalness: 0.2"
       ></a-plane>
 
-      <!-- ========== CHEMIN DE TERRE (z = +1.5 à -14) ========== -->
-      <a-box position="0 0.035 -6.25" width="3.2" height="0.07" depth="15.5" color="#4A2F45"></a-box>
-      <!-- Bordures -->
-      <a-box position="-1.7 0.05 -6.25" width="0.2" height="0.1" depth="15.5" color="#2A1633"></a-box>
-      <a-box position="1.7 0.05 -6.25" width="0.2" height="0.1" depth="15.5" color="#2A1633"></a-box>
-      <!-- Plaques de terre plus claires / plus sombres -->
-      <a-box position="0.4 0.075 -3" width="1.1" height="0.01" depth="2" color="#5A3A50"></a-box>
-      <a-box position="-0.6 0.075 -7" width="1.4" height="0.01" depth="1.6" color="#3E2640"></a-box>
-      <a-box position="0.3 0.075 -10.5" width="1.2" height="0.01" depth="2" color="#5A3A50"></a-box>
-      <a-box position="-0.8 0.075 -1" width="1" height="0.01" depth="1.4" color="#3E2640"></a-box>
-      <a-box position="0.7 0.075 -12.5" width="0.9" height="0.01" depth="1.2" color="#3E2640"></a-box>
-      <!-- Cailloux sur les bords -->
-      <a-box position="1.9 0.1 -2.5" width="0.25" height="0.2" depth="0.3" rotation="0 30 0" color="#5E3A8C"></a-box>
-      <a-box position="-1.95 0.08 -4.2" width="0.3" height="0.16" depth="0.25" rotation="0 -20 0" color="#4B2A75"></a-box>
-      <a-box position="2 0.12 -8" width="0.35" height="0.24" depth="0.3" rotation="0 50 0" color="#3A2060"></a-box>
-      <a-box position="-2 0.1 -9.8" width="0.3" height="0.2" depth="0.3" rotation="0 15 0" color="#5E3A8C"></a-box>
-      <a-box position="1.95 0.09 -11.5" width="0.25" height="0.18" depth="0.3" rotation="0 -40 0" color="#4B2A75"></a-box>
+      <!-- ========== CHEMIN DE TERRE DE FORÊT ========== -->
+      <a-entity forest-path></a-entity>
 
-      <!-- ========== LAMPADAIRES (bras vers le chemin, lueur au sol) ========== -->
+      <!-- ========== LAMPADAIRES CLASSIQUES : base évasée, fût fin, globe lumineux ========== -->
       <!-- Côté gauche (x = -2.1) -->
       <a-entity position="-2.1 0 -1.5">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+        <!-- Base -->
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <!-- Fût + collier -->
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <!-- Lanterne : support + globe lumineux -->
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <!-- Halo autour du globe -->
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <!-- Vraie lumière -->
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <!-- Faisceau (2 cônes empilés, bords flous) -->
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <!-- Flaque de lumière au sol -->
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
       <a-entity position="-2.1 0 -5.5">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
       <a-entity position="-2.1 0 -9.5">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
       <a-entity position="-2.1 0 -13">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
 
-      <!-- Côté droit (x = 2.1) : même lampadaire tourné de 180° -->
-      <a-entity position="2.1 0 -3.5" rotation="0 180 0">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+      <!-- Côté droit (x = 2.1) -->
+      <a-entity position="2.1 0 -3.5">
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
-      <a-entity position="2.1 0 -7.5" rotation="0 180 0">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+      <a-entity position="2.1 0 -7.5">
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
-      <a-entity position="2.1 0 -11.5" rotation="0 180 0">
-        <a-cylinder position="0 1.6 0" radius="0.04" height="3.2" color="#1A0C22"></a-cylinder>
-        <a-box position="0.25 3.2 0" width="0.5" height="0.05" depth="0.05" color="#1A0C22"></a-box>
-        <a-sphere position="0.5 3.05 0" radius="0.14" material="shader: flat; color: #FFB38A"></a-sphere>
-        <a-sphere position="0.5 3.05 0" radius="0.5" material="shader: flat; color: #FF8A9A; transparent: true; opacity: 0.18"></a-sphere>
-        <a-circle position="0.5 0.09 0" rotation="-90 0 0" radius="1.3" material="shader: flat; color: #FF9A8A; transparent: true; opacity: 0.2"></a-circle>
+      <a-entity position="2.1 0 -11.5">
+        <a-cylinder position="0 0.05 0" radius="0.17" height="0.1" color="#15101A"></a-cylinder>
+        <a-cone position="0 0.375 0" radius-bottom="0.14" radius-top="0.07" height="0.55" color="#15101A"></a-cone>
+        <a-cylinder position="0 0.68 0" radius="0.095" height="0.06" color="#1E1722"></a-cylinder>
+        <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#15101A"></a-cylinder>
+        <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#1E1722"></a-cylinder>
+        <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#1E1722"></a-cone>
+        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #FFE2B0"></a-sphere>
+        <a-sphere position="0 3.42 0" radius="0.8" material="shader: beam; color: #FFB080; intensity: 0.55; power: 2.5; fade: 0; transparent: true; depthWrite: false; blending: additive; side: double"></a-sphere>
+        <a-light type="point" color="#FFA070" intensity="6" distance="10" decay="2" position="0 3.4 0"></a-light>
+        <a-cone position="0 1.7 0" radius-top="0.25" radius-bottom="1.7" height="3.4" open-ended="true" material="shader: beam; color: #FFA878; intensity: 0.18; power: 1.5; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-cone position="0 1.7 0" radius-top="0.15" radius-bottom="0.8" height="3.4" open-ended="true" material="shader: beam; color: #FFC9A0; intensity: 0.2; power: 2; fade: 1; transparent: true; depthWrite: false; blending: additive; side: double"></a-cone>
+        <a-circle position="0 0.09 0" rotation="-90 0 0" radius="1.8" material="shader: pool; color: #FF9A70; intensity: 0.35; power: 2; transparent: true; depthWrite: false; blending: additive"></a-circle>
       </a-entity>
 
       <!-- ========== TON ESCALIER + PLATEFORME, RECULÉS DE 10 m ========== -->
@@ -160,13 +416,8 @@
         <a-box position="2.8 0.03 -3.4" width="2" height="0.06" depth="1.4" color="#3A2060"></a-box>
       </a-entity>
 
-      <!-- ========== POUSSIÈRE LUMINEUSE ========== -->
-      <a-sphere position="-1.5 2 -3" radius="0.03" material="shader: flat; color: #FFC0D8" animation="property: position; from: -1.5 2 -3; to: -1.2 2.8 -3.4; dir: alternate; loop: true; dur: 5000; easing: easeInOutSine"></a-sphere>
-      <a-sphere position="1.8 1.5 -5" radius="0.03" material="shader: flat; color: #FFC0D8" animation="property: position; from: 1.8 1.5 -5; to: 2.1 2.4 -4.6; dir: alternate; loop: true; dur: 6500; easing: easeInOutSine"></a-sphere>
-      <a-sphere position="0.5 2.6 -7" radius="0.025" material="shader: flat; color: #E8D0FF" animation="property: position; from: 0.5 2.6 -7; to: 0.2 3.4 -7.3; dir: alternate; loop: true; dur: 7000; easing: easeInOutSine"></a-sphere>
-      <a-sphere position="-1 1.2 -9" radius="0.03" material="shader: flat; color: #FFC0D8" animation="property: position; from: -1 1.2 -9; to: -0.7 2 -9.2; dir: alternate; loop: true; dur: 5500; easing: easeInOutSine"></a-sphere>
-      <a-sphere position="1.2 2.2 -11" radius="0.025" material="shader: flat; color: #E8D0FF" animation="property: position; from: 1.2 2.2 -11; to: 0.9 3 -10.6; dir: alternate; loop: true; dur: 8000; easing: easeInOutSine"></a-sphere>
-      <a-sphere position="-0.4 1.8 -13" radius="0.03" material="shader: flat; color: #FFC0D8" animation="property: position; from: -0.4 1.8 -13; to: -0.1 2.7 -13.3; dir: alternate; loop: true; dur: 6000; easing: easeInOutSine"></a-sphere>
+      <!-- ========== POUSSIÈRE LUMINEUSE : 180 grains générés par le composant "dust" ========== -->
+      <a-entity dust="count: 180"></a-entity>
     </a-scene>
   </body>
 </html>
