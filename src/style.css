@@ -3,3 +3,22 @@ body {
   margin: 0;
   height: 100%;
 }
+
+#music-toggle {
+  position: fixed;
+  top: 1rem;
+  left: 1rem;
+  z-index: 1;
+  padding: 0.7rem 1rem;
+  border: 1px solid #c79bff;
+  border-radius: 0.4rem;
+  background: #2a1f55;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+#music-toggle:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
