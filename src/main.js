@@ -6,23 +6,121 @@ const THREE = AFRAME.THREE; // à utiliser dans vos composants
 
 const music = document.getElementById("music");
 const musicToggle = document.getElementById("music-toggle");
+let spatialAudioContext;
+let spatialSoundsStarted = false;
+
+function createSpatialBuzz(context, { position, frequency, filterFrequency, volume, waveform }) {
+  const oscillator = context.createOscillator();
+  const filter = context.createBiquadFilter();
+  const gain = context.createGain();
+  const panner = context.createPanner();
+
+  oscillator.type = waveform;
+  oscillator.frequency.value = frequency;
+  filter.type = "lowpass";
+  filter.frequency.value = filterFrequency;
+  gain.gain.value = volume;
+  panner.panningModel = "HRTF";
+  panner.distanceModel = "inverse";
+  panner.refDistance = 4;
+  panner.maxDistance = 60;
+  panner.rolloffFactor = 0.8;
+
+  if (panner.positionX) {
+    panner.positionX.value = position[0];
+    panner.positionY.value = position[1];
+    panner.positionZ.value = position[2];
+  } else {
+    panner.setPosition(...position);
+  }
+
+  oscillator.connect(filter);
+  filter.connect(gain);
+  gain.connect(panner);
+  panner.connect(context.destination);
+  oscillator.start();
+}
+
+async function startSpatialSounds() {
+  if (!spatialAudioContext) {
+    spatialAudioContext = new AudioContext();
+  }
+
+  if (!spatialSoundsStarted) {
+    createSpatialBuzz(spatialAudioContext, {
+      position: [-2.1, 3.4, -1.5],
+      frequency: 60,
+      filterFrequency: 220,
+      volume: 0.01,
+      waveform: "sawtooth",
+    });
+    createSpatialBuzz(spatialAudioContext, {
+      position: [-3.2, 2.8, -33],
+      frequency: 120,
+      filterFrequency: 700,
+      volume: 0.008,
+      waveform: "square",
+    });
+    spatialSoundsStarted = true;
+  }
+
+  await spatialAudioContext.resume();
+}
 
 musicToggle.addEventListener("click", async () => {
   if (music.paused) {
     try {
       await music.play();
-      musicToggle.textContent = "Couper la musique";
+      await startSpatialSounds();
+      musicToggle.textContent = "Couper le son";
       musicToggle.setAttribute("aria-pressed", "true");
     } catch (error) {
-      console.error("La musique n'a pas pu démarrer.", error);
+      console.error("Le son n'a pas pu démarrer.", error);
+      music.pause();
       musicToggle.textContent = "Lecture impossible - réessayer";
     }
     return;
   }
 
   music.pause();
-  musicToggle.textContent = "Lancer la musique";
+  if (spatialAudioContext) {
+    await spatialAudioContext.suspend();
+  }
+  musicToggle.textContent = "Lancer le son";
   musicToggle.setAttribute("aria-pressed", "false");
+});
+
+AFRAME.registerComponent("spatial-audio-listener", {
+  tick() {
+    if (!spatialAudioContext || spatialAudioContext.state !== "running") return;
+
+    const listener = spatialAudioContext.listener;
+    const position = new THREE.Vector3();
+    const forward = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    const quaternion = new THREE.Quaternion();
+    const time = spatialAudioContext.currentTime;
+
+    this.el.object3D.getWorldPosition(position);
+    this.el.object3D.getWorldDirection(forward);
+    this.el.object3D.getWorldQuaternion(quaternion);
+    up.applyQuaternion(quaternion);
+
+    if (listener.positionX) {
+      listener.positionX.setTargetAtTime(position.x, time, 0.05);
+      listener.positionY.setTargetAtTime(position.y, time, 0.05);
+      listener.positionZ.setTargetAtTime(position.z, time, 0.05);
+      listener.forwardX.setTargetAtTime(forward.x, time, 0.05);
+      listener.forwardY.setTargetAtTime(forward.y, time, 0.05);
+      listener.forwardZ.setTargetAtTime(forward.z, time, 0.05);
+      listener.upX.setTargetAtTime(up.x, time, 0.05);
+      listener.upY.setTargetAtTime(up.y, time, 0.05);
+      listener.upZ.setTargetAtTime(up.z, time, 0.05);
+    } else {
+      listener.setPosition(position.x, position.y, position.z);
+      listener.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
+    }
+  },
 });
 
 const axeChemin = (z) =>
@@ -112,6 +210,55 @@ AFRAME.registerComponent("forest-path", {
   },
 });
 
+AFRAME.registerComponent("dalles-chemin", {
+  schema: {
+    zDebut: { type: "number", default: -13.5 },
+    zFin: { type: "number", default: -49.5 },
+    largeur: { type: "number", default: 3.2 },
+  },
+
+  init() {
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const mixins = ["pierre-a", "pierre-b", "pierre-c", "pierre-d"];
+    let z = this.data.zDebut;
+
+    while (z > this.data.zFin) {
+      const avancee = rand(0.7, 0.95);
+      const progression = Math.min(1, Math.max(0, (Math.abs(z) - 13.5) / 18));
+      const centreX = axeChemin(z) * (1 - progression);
+      const largeurRangee = rand(this.data.largeur * 0.8, this.data.largeur);
+      const colonnes = Math.floor(rand(3, 5));
+      const espace = rand(0.03, 0.08);
+      const largeurDisponible = largeurRangee - espace * (colonnes - 1);
+      const poids = Array.from({ length: colonnes }, () => rand(0.65, 1.4));
+      const totalPoids = poids.reduce((total, valeur) => total + valeur, 0);
+      let x = centreX - largeurRangee / 2;
+
+      for (const poidsDalle of poids) {
+        const largeur = (largeurDisponible * poidsDalle) / totalPoids;
+        const profondeur = rand(avancee, avancee + 0.22);
+        const hauteur = rand(0.035, 0.075);
+        const dalle = document.createElement("a-entity");
+
+        dalle.setAttribute("mixin", mixins[Math.floor(Math.random() * mixins.length)]);
+        dalle.setAttribute(
+          "geometry",
+          `primitive: box; width: ${largeur.toFixed(2)}; height: ${hauteur.toFixed(2)}; depth: ${profondeur.toFixed(2)}`
+        );
+        dalle.setAttribute(
+          "position",
+          `${(x + largeur / 2 + rand(-0.04, 0.04)).toFixed(2)} ${(hauteur / 2 + 0.004).toFixed(2)} ${(z + rand(-0.04, 0.04)).toFixed(2)}`
+        );
+        dalle.setAttribute("rotation", `0 ${rand(-3, 3).toFixed(1)} 0`);
+        this.el.appendChild(dalle);
+        x += largeur + espace;
+      }
+
+      z -= avancee;
+    }
+  },
+});
+
 AFRAME.registerComponent("dust", {
   schema: {
     count: { type: "int", default: 180 },
@@ -129,7 +276,7 @@ AFRAME.registerComponent("dust", {
       grain.setAttribute("radius", rand(0.008, 0.025).toFixed(3));
       grain.setAttribute(
         "material",
-        "shader: flat; color: #FFC9A0; transparent: true; opacity: 0.55; depthWrite: false"
+        "shader: flat; color: #A998EC; transparent: true; opacity: 0.55; depthWrite: false"
       );
 
       const phase = rand(0, 360).toFixed(1);
@@ -160,7 +307,7 @@ AFRAME.registerComponent("particules", {
   init() {
     const d = this.data;
     const rand = (a, b) => a + Math.random() * (b - a);
-    const couleurs = ["#FFD9B0", "#9FEFFF", "#FFE8C8", "#E8D0FF", "#FFC0D8"];
+    const couleurs = ["#E4DEFF", "#A998EC", "#F0EAFF", "#A998EC", "#E4DEFF"];
 
     for (let i = 0; i < d.count; i++) {
       const x = rand(d.xMin, d.xMax);
@@ -194,11 +341,10 @@ AFRAME.registerComponent("portail", {
   schema: {
     largeur: { type: "number", default: 2.4 }, // largeur de l'ouverture
     hauteur: { type: "number", default: 3.5 }, // hauteur de l'ouverture
-    escalier: { type: "number", default: 3.5 }, // demi-largeur de l'escalier
   },
 
   init() {
-    const { largeur, hauteur, escalier } = this.data;
+    const { largeur, hauteur } = this.data;
     const rand = (a, b) => a + Math.random() * (b - a);
     const pick = (t) => t[Math.floor(Math.random() * t.length)];
     const f = (n) => n.toFixed(2);
@@ -281,13 +427,7 @@ AFRAME.registerComponent("portail", {
       liane(rand(-largeur / 2, largeur / 2), hauteur + 0.05, rand(0.35, 0.55), rand(0.5, 1.3));
     }
 
-    // ---------- 5. Fond de l'ouverture + néons violets ----------
-    ajouter({
-      mixin: "fond-portail",
-      geometry: `primitive: box; width: ${f(largeur + 0.2)}; height: ${f(hauteur)}; depth: 0.1`,
-      position: `0 ${f(hauteur / 2)} -0.3`,
-    });
-
+    // ---------- 5. Ouverture creuse + néons violets ----------
     for (let i = 0; i < 5; i++) {
       const px = (i - 2) * (largeur / 5);
       const L = rand(hauteur - 0.5, hauteur - 0.2); // les néons suivent la hauteur de la porte
@@ -303,25 +443,13 @@ AFRAME.registerComponent("portail", {
       barre("halo-neon2", 0.42); // lueur large
     }
 
-    // Vraie lumière violette qui éclaire les pierres et l'escalier
+    // Vraie lumière violette qui éclaire les pierres et les dalles
     ajouter({
-      light: "type: point; color: #B58CFF; intensity: 6; distance: 16; decay: 2",
+      light: "type: point; color: #A998EC; intensity: 6; distance: 16; decay: 2",
       position: `0 ${f(hauteur * 0.55)} 1.6`,
     });
 
-    // ---------- 6. L'escalier : des rangées de dalles de largeurs différentes ----------
-    [0.56, 0.38, 0.22, 0.1].forEach((haut, k) => {
-      const z = 1.2 + k * 0.8;
-      let sx = -escalier - rand(0, 0.5);
-      const fin = escalier + rand(0, 0.5);
-      while (sx < fin) {
-        const w = rand(1.1, 1.9), d = rand(0.75, 0.95), h = haut + rand(-0.04, 0.04);
-        pierre(sx + w / 2, h / 2, z + rand(-0.05, 0.05), w, h, d, rand(-2, 2));
-        sx += w + rand(0.02, 0.1);
-      }
-    });
-
-    // ---------- 7. Deux petits losanges néon flottants, à gauche (animation du cours : dir alternate) ----------
+    // ---------- 6. Deux petits losanges néon flottants, à gauche (animation du cours : dir alternate) ----------
     for (let i = 0; i < 2; i++) {
       const lx = -rand(2.8, 3.8);
       const ly = rand(1.8, 3.2);
@@ -341,7 +469,7 @@ AFRAME.registerComponent("portail", {
       );
     }
 
-    // ---------- 8. Le piédestal : un socle de pierre sous le cristal important ----------
+    // ---------- 7. Le piédestal : un socle de pierre sous le cristal important ----------
     // À droite du pilier. Le cristal est plus grand que les petits losanges, il tourne sur lui-même
     // (animation rotation, linear) et monte/descend doucement (dir: alternate).
     const socle = ajouter({ position: `${f(largeur / 2 + 1.75)} 0 0.3` });
@@ -385,19 +513,19 @@ AFRAME.registerComponent("portail", {
       socle
     );
     ajouter({ mixin: "halo-neon", geometry: "primitive: octahedron; radius: 0.6" }, cristal);
-    ajouter({ light: "type: point; color: #C79BFF; intensity: 3; distance: 8; decay: 2", position: "0 2.4 0" }, socle);
+    ajouter({ light: "type: point; color: #E4DEFF; intensity: 3; distance: 8; decay: 2", position: "0 2.4 0" }, socle);
 
     // Petite étincelle cyan près de la porte
     const etincelle = ajouter({
       geometry: "primitive: sphere; radius: 0.06; segmentsWidth: 8; segmentsHeight: 6",
-      material: "shader: flat; color: #6FE8FF",
+      material: "shader: flat; color: #E4DEFF",
       position: `${f(largeur / 2 + 0.5)} 0.9 1.0`,
     });
     ajouter(
       {
         mixin: "halo-neon",
         geometry: "primitive: sphere; radius: 0.2; segmentsWidth: 8; segmentsHeight: 6",
-        material: "shader: flat; color: #6FE8FF; transparent: true; opacity: 0.25; blending: additive; depthWrite: false; fog: false",
+        material: "shader: flat; color: #E4DEFF; transparent: true; opacity: 0.25; blending: additive; depthWrite: false; fog: false",
       },
       etincelle
     );
