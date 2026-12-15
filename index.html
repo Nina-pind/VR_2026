@@ -14,6 +14,8 @@
 
       <a-assets timeout="10000">
         <audio id="music" src="sound/City%20Temple.mp3" preload="auto" loop></audio>
+        <audio id="crystal-audio" src="sound/crystal_1.mp3" preload="auto" loop></audio>
+        <audio id="stone-slide-audio" src="sound/stoneslide.mp3" preload="auto"></audio>
       </a-assets>
       <a-assets timeout="10000">
 
@@ -101,14 +103,14 @@
       <a-entity herbe="count: 110"></a-entity>
 
       <!-- LUMIÈRES GÉNÉRALES -->
-      <a-light type="ambient" color="#A998EC" intensity="0.8"></a-light>
-      <a-light type="directional" color="#E4DEFF" intensity="1.2" position="0 12 -30"></a-light>
+      <a-light type="ambient" color="#A998EC" intensity="0.25"></a-light>
+      <a-light type="directional" color="#E4DEFF" intensity="0.35" position="0 12 -30"></a-light>
 
       <!-- Lumière réelle émise par le soleil -->
       <a-light
         type="point"
         color="#A998EC"
-        intensity="25"
+        intensity="10"
         distance="150"
         decay="1"
         position="18 13 -55"
@@ -201,7 +203,7 @@
       <a-light
         type="point"
         color="#E4DEFF"
-        intensity="18"
+        intensity="8"
         distance="80"
         decay="1"
         position="0 13 -50"
@@ -211,7 +213,7 @@
       <a-light
         type="point"
         color="#A998EC"
-        intensity="12"
+        intensity="5"
         distance="100"
         decay="1"
         position="0 25 -50"
@@ -245,7 +247,7 @@
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
         <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <a-entity position="-2.1 0 -5.5">
@@ -256,7 +258,7 @@
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
         <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <a-entity position="-2.1 0 -9.5">
@@ -267,7 +269,7 @@
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
         <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <a-entity position="-2.1 0 -13">
@@ -278,7 +280,7 @@
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
         <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <!-- ================================================= -->
@@ -292,8 +294,8 @@
         <a-cylinder position="0 1.9 0" radius="0.035" height="2.4" color="#0B1533"></a-cylinder>
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
-        <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-sphere id="crystal-audio-trigger" position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <a-entity position="2.1 0 -7.5">
@@ -304,7 +306,7 @@
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
         <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <a-entity position="2.1 0 -11.5">
@@ -315,7 +317,7 @@
         <a-cylinder position="0 3.1 0" radius="0.075" height="0.08" color="#0B1533"></a-cylinder>
         <a-cone position="0 3.2 0" radius-bottom="0.09" radius-top="0.16" height="0.12" color="#0B1533"></a-cone>
         <a-sphere position="0 3.42 0" radius="0.2" material="shader: flat; color: #F0EAFF"></a-sphere>
-        <a-light type="point" color="#E4DEFF" intensity="3.5" distance="0" decay="2" position="0 3.4 0"></a-light>
+        <a-light type="point" color="#E4DEFF" intensity="1" distance="0" decay="2" position="0 3.4 0"></a-light>
       </a-entity>
 
       <!-- ================================================= -->
@@ -739,7 +741,7 @@
       </a-entity>
 
       <!-- PARTICULES LUMINEUSES PARTOUT : générées par le composant "particules" (src/main.js) -->
-      <a-entity particules="count: 360"></a-entity>
+      <a-entity particules="count: 360" proximity-lights></a-entity>
 
       <!-- POUSSIÈRE LUMINEUSE -->
       <a-entity dust="count: 180"></a-entity>

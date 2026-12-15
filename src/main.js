@@ -6,8 +6,11 @@ const THREE = AFRAME.THREE; // à utiliser dans vos composants
 
 const music = document.getElementById("music");
 const musicToggle = document.getElementById("music-toggle");
+const crystalAudio = document.getElementById("crystal-audio");
+const stoneSlideAudio = document.getElementById("stone-slide-audio");
 let spatialAudioContext;
 let spatialSoundsStarted = false;
+let effectsAudioEnabled = false;
 
 function createSpatialBuzz(context, { position, frequency, filterFrequency, volume, waveform }) {
   const oscillator = context.createOscillator();
@@ -72,17 +75,25 @@ musicToggle.addEventListener("click", async () => {
     try {
       await music.play();
       await startSpatialSounds();
+      effectsAudioEnabled = true;
       musicToggle.textContent = "Couper le son";
       musicToggle.setAttribute("aria-pressed", "true");
     } catch (error) {
       console.error("Le son n'a pas pu démarrer.", error);
       music.pause();
+      effectsAudioEnabled = false;
       musicToggle.textContent = "Lecture impossible - réessayer";
     }
     return;
   }
 
   music.pause();
+  effectsAudioEnabled = false;
+  crystalAudio.pause();
+  crystalAudio.currentTime = 0;
+  crystalAudio.volume = 0;
+  stoneSlideAudio.pause();
+  stoneSlideAudio.currentTime = 0;
   if (spatialAudioContext) {
     await spatialAudioContext.suspend();
   }
@@ -315,6 +326,7 @@ AFRAME.registerComponent("particules", {
       const z = rand(d.zMin, d.zMax);
       const depart = `${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`;
       const arrivee = `${(x + rand(-1.2, 1.2)).toFixed(2)} ${(y + rand(0.5, 2)).toFixed(2)} ${(z + rand(-1.2, 1.2)).toFixed(2)}`;
+      const couleur = couleurs[Math.floor(Math.random() * couleurs.length)];
 
       const lueur = document.createElement("a-sphere");
       lueur.setAttribute("position", depart);
@@ -323,7 +335,7 @@ AFRAME.registerComponent("particules", {
       lueur.setAttribute("segments-height", 3);
       lueur.setAttribute(
         "material",
-        `shader: flat; color: ${couleurs[Math.floor(Math.random() * couleurs.length)]}`
+        `shader: standard; color: ${couleur}; emissive: ${couleur}; emissiveIntensity: 0.25; roughness: 1`
       );
       lueur.setAttribute(
         "animation",
@@ -332,6 +344,101 @@ AFRAME.registerComponent("particules", {
       );
       this.el.appendChild(lueur);
     }
+  },
+});
+
+AFRAME.registerComponent("proximity-lights", {
+  init() {
+    this.cameraPosition = new THREE.Vector3();
+    this.lightPosition = new THREE.Vector3();
+    this.closestPosition = new THREE.Vector3();
+    this.proximityLight = new THREE.PointLight(0xe4deff, 0, 14, 2);
+    this.el.sceneEl.object3D.add(this.proximityLight);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Impossible de créer le halo des sphères lumineuses.");
+
+    const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gradient.addColorStop(0, "rgba(255, 255, 255, 0.9)");
+    gradient.addColorStop(0.25, "rgba(255, 255, 255, 0.55)");
+    gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
+
+    this.glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(canvas),
+        color: 0xe4deff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      })
+    );
+    this.glow.scale.set(3.5, 3.5, 1);
+    this.el.sceneEl.object3D.add(this.glow);
+  },
+
+  tick() {
+    const camera = this.el.sceneEl.camera;
+    if (!camera) return;
+
+    camera.getWorldPosition(this.cameraPosition);
+    let closestLight = null;
+    let closestMaterial = null;
+    let closestDistance = Infinity;
+
+    for (const lueur of this.el.children) {
+      const mesh = lueur.getObject3D("mesh");
+      if (!mesh || !mesh.material.emissive) continue;
+
+      lueur.object3D.getWorldPosition(this.lightPosition);
+      const distance = this.cameraPosition.distanceTo(this.lightPosition);
+      const proximite = THREE.MathUtils.clamp((8 - distance) / 5.5, 0, 1);
+      const fondu = proximite * proximite * (3 - 2 * proximite);
+      const intensite = 0.25 + fondu * 8;
+
+      if (Math.abs(mesh.material.emissiveIntensity - intensite) > 0.02) {
+        mesh.material.emissiveIntensity = intensite;
+      }
+      lueur.object3D.scale.setScalar(1 + fondu * 3);
+
+      if (distance < closestDistance) {
+        closestLight = lueur;
+        closestMaterial = mesh.material;
+        closestDistance = distance;
+        this.closestPosition.copy(this.lightPosition);
+      }
+    }
+
+    if (closestLight && closestDistance < 8) {
+      const proximite = THREE.MathUtils.clamp((8 - closestDistance) / 5.5, 0, 1);
+      const fondu = proximite * proximite * (3 - 2 * proximite);
+      this.proximityLight.position.copy(this.closestPosition);
+      this.proximityLight.color.copy(closestMaterial.emissive);
+      this.proximityLight.intensity = fondu * 35;
+      this.proximityLight.visible = fondu > 0;
+      this.glow.position.copy(this.closestPosition);
+      this.glow.material.color.copy(closestMaterial.emissive);
+      this.glow.material.opacity = fondu * 0.5;
+      this.glow.visible = fondu > 0;
+    } else {
+      this.proximityLight.intensity = 0;
+      this.proximityLight.visible = false;
+      this.glow.material.opacity = 0;
+      this.glow.visible = false;
+    }
+  },
+
+  remove() {
+    this.el.sceneEl.object3D.remove(this.proximityLight);
+    this.el.sceneEl.object3D.remove(this.glow);
+    this.glow.material.map.dispose();
+    this.glow.material.dispose();
   },
 });
 
@@ -344,6 +451,17 @@ AFRAME.registerComponent("portail", {
   },
 
   init() {
+    this.cameraPosition = new THREE.Vector3();
+    this.crystalPosition = new THREE.Vector3();
+    this.audioTriggerPosition = new THREE.Vector3();
+    this.neonGroups = [];
+    this.doorOpening = false;
+    this.doorOpenProgress = 0;
+    this.crystalAudioRequested = false;
+    this.crystalAudioTriggered = false;
+    this.crystalAudioStartDistance = 0;
+    this.audioTrigger = null;
+
     const { largeur, hauteur } = this.data;
     const rand = (a, b) => a + Math.random() * (b - a);
     const pick = (t) => t[Math.floor(Math.random() * t.length)];
@@ -432,47 +550,29 @@ AFRAME.registerComponent("portail", {
       const px = (i - 2) * (largeur / 5);
       const L = rand(hauteur - 0.5, hauteur - 0.2); // les néons suivent la hauteur de la porte
       const py = 0.1 + L / 2;
+      const groupeNeon = ajouter({ position: `${f(px)} ${f(py)} -0.05` });
       const barre = (mixin, largeurBarre) =>
         ajouter({
           mixin,
           geometry: `primitive: box; width: ${largeurBarre}; height: ${f(L)}; depth: ${largeurBarre}`,
-          position: `${f(px)} ${f(py)} -0.05`,
-        });
+          position: "0 0 0",
+        }, groupeNeon);
       barre("neon", 0.06); // le tube lumineux
       barre("halo-neon", 0.2); // lueur proche
       barre("halo-neon2", 0.42); // lueur large
+      this.neonGroups.push({ element: groupeNeon, y: py, drop: L + 0.35 });
     }
 
     // Vraie lumière violette qui éclaire les pierres et les dalles
     ajouter({
-      light: "type: point; color: #A998EC; intensity: 6; distance: 16; decay: 2",
+      light: "type: point; color: #A998EC; intensity: 1; distance: 10; decay: 2",
       position: `0 ${f(hauteur * 0.55)} 1.6`,
     });
 
-    // ---------- 6. Deux petits losanges néon flottants, à gauche (animation du cours : dir alternate) ----------
-    for (let i = 0; i < 2; i++) {
-      const lx = -rand(2.8, 3.8);
-      const ly = rand(1.8, 3.2);
-      const lz = rand(0.2, 1);
-      const losange = ajouter({
-        mixin: "losange",
-        geometry: "primitive: box; width: 0.3; height: 0.3; depth: 0.03",
-        position: `${f(lx)} ${f(ly)} ${f(lz)}`,
-        rotation: `0 ${f(rand(-20, 20))} 45`,
-        animation:
-          `property: position; from: ${f(lx)} ${f(ly)} ${f(lz)}; to: ${f(lx)} ${f(ly + 0.35)} ${f(lz)}; ` +
-          `dir: alternate; loop: true; dur: ${Math.round(rand(2500, 4500))}; easing: easeInOutSine`,
-      });
-      ajouter(
-        { mixin: "halo-neon", geometry: "primitive: box; width: 0.5; height: 0.5; depth: 0.05" },
-        losange
-      );
-    }
-
-    // ---------- 7. Le piédestal : un socle de pierre sous le cristal important ----------
+    // ---------- 6. Le piédestal : un socle de pierre sous le cristal important ----------
     // À droite du pilier. Le cristal est plus grand que les petits losanges, il tourne sur lui-même
     // (animation rotation, linear) et monte/descend doucement (dir: alternate).
-    const socle = ajouter({ position: `${f(largeur / 2 + 1.75)} 0 0.3` });
+    const socle = ajouter({ position: `${f(largeur / 2 - 0.3)} 0 0.9` });
     const piece = (mixin, geo, y) => ajouter({ mixin, geometry: geo, position: `0 ${f(y)} 0` }, socle);
     piece("pierre-b", "primitive: box; width: 0.9; height: 0.25; depth: 0.9", 0.125); // base large
     piece("pierre-a", "primitive: box; width: 0.62; height: 0.9; depth: 0.62", 0.7); // fût
@@ -494,8 +594,8 @@ AFRAME.registerComponent("portail", {
       {
         mixin: "halo-neon2",
         material: "side: double",
-        geometry: "primitive: cone; radiusBottom: 0.35; radiusTop: 0.05; height: 1.1; openEnded: true",
-        position: "0 1.9 0",
+        geometry: "primitive: cone; radiusBottom: 0.22; radiusTop: 0.05; height: 0.45; openEnded: true",
+        position: "0 1.7 0",
       },
       socle
     ); // faisceau de lumière qui monte vers le cristal
@@ -503,17 +603,26 @@ AFRAME.registerComponent("portail", {
     const cristal = ajouter(
       {
         mixin: "losange",
-        geometry: "primitive: octahedron; radius: 0.38",
-        scale: "0.8 1.5 0.8",
-        position: "0 2.4 0",
+        material:
+          "shader: standard; color: #877DC3; emissive: #A998EC; emissiveIntensity: 0.6; roughness: 0.3; metalness: 0.15; fog: false",
+        geometry: "primitive: octahedron; radius: 0.3",
+        scale: "0.8 1.35 0.8",
+        position: "0 2.1 0",
         animation__tour: "property: rotation; from: 0 0 0; to: 0 360 0; loop: true; dur: 9000; easing: linear",
         animation__vol:
-          "property: position; from: 0 2.3 0; to: 0 2.55 0; dir: alternate; loop: true; dur: 2600; easing: easeInOutSine",
+          "property: position; from: 0 2.0 0; to: 0 2.25 0; dir: alternate; loop: true; dur: 2600; easing: easeInOutSine",
       },
       socle
     );
-    ajouter({ mixin: "halo-neon", geometry: "primitive: octahedron; radius: 0.6" }, cristal);
-    ajouter({ light: "type: point; color: #E4DEFF; intensity: 3; distance: 8; decay: 2", position: "0 2.4 0" }, socle);
+    this.crystal = cristal;
+    this.crystalHalo = ajouter(
+      { mixin: "halo-neon", geometry: "primitive: octahedron; radius: 0.4" },
+      cristal
+    );
+    this.crystalLightEntity = ajouter(
+      { light: "type: point; color: #E4DEFF; intensity: 1; distance: 7; decay: 2", position: "0 2.1 0" },
+      socle
+    );
 
     // Petite étincelle cyan près de la porte
     const etincelle = ajouter({
@@ -529,5 +638,96 @@ AFRAME.registerComponent("portail", {
       },
       etincelle
     );
+  },
+
+  tick(time, delta) {
+    const camera = this.el.sceneEl.camera;
+    if (!camera || !this.crystal) return;
+
+    camera.getWorldPosition(this.cameraPosition);
+    this.crystal.object3D.getWorldPosition(this.crystalPosition);
+    const distance = this.cameraPosition.distanceTo(this.crystalPosition);
+    if (!this.audioTrigger) {
+      this.audioTrigger = this.el.sceneEl.querySelector("#crystal-audio-trigger");
+    }
+
+    if (!this.crystalAudioTriggered && this.audioTrigger) {
+      this.audioTrigger.object3D.getWorldPosition(this.audioTriggerPosition);
+      const distanceAuSolDuDeclencheur = Math.hypot(
+        this.cameraPosition.x - this.audioTriggerPosition.x,
+        this.cameraPosition.z - this.audioTriggerPosition.z
+      );
+      if (distanceAuSolDuDeclencheur <= 2.4) {
+        this.crystalAudioTriggered = true;
+        this.crystalAudioStartDistance = distance;
+      }
+    }
+
+    const approche = THREE.MathUtils.clamp((8 - distance) / 6.5, 0, 1);
+    const intensiteCristal = approche * approche * (3 - 2 * approche);
+    const crystalMesh = this.crystal.getObject3D("mesh");
+
+    if (crystalMesh && crystalMesh.material.emissive) {
+      crystalMesh.material.emissiveIntensity = 0.6 + intensiteCristal * 1.8;
+    }
+
+    if (effectsAudioEnabled && this.crystalAudioTriggered) {
+      const progressionSon = THREE.MathUtils.clamp(
+        (this.crystalAudioStartDistance - distance) / Math.max(this.crystalAudioStartDistance - 1.5, 1),
+        0,
+        1
+      );
+      const progressionSonLisse = progressionSon * progressionSon * (3 - 2 * progressionSon);
+      crystalAudio.volume = 0.12 + progressionSonLisse * 0.78;
+      if (crystalAudio.paused && !this.crystalAudioRequested) {
+        this.crystalAudioRequested = true;
+        crystalAudio.play().catch((error) => {
+          console.error("La musique du cristal n'a pas pu démarrer.", error);
+        });
+      }
+    } else {
+      crystalAudio.volume = 0;
+      if (!crystalAudio.paused) {
+        crystalAudio.pause();
+        crystalAudio.currentTime = 0;
+      }
+      this.crystalAudioRequested = false;
+    }
+
+    const haloMesh = this.crystalHalo.getObject3D("mesh");
+    if (haloMesh) {
+      haloMesh.material.opacity = 0.08 + intensiteCristal * 0.22;
+    }
+
+    const light = this.crystalLightEntity.getObject3D("light");
+    if (light) {
+      light.intensity = 1 + intensiteCristal * 12;
+    }
+
+    const scale = 1 + intensiteCristal * 0.15;
+    this.crystal.object3D.scale.set(0.8 * scale, 1.35 * scale, 0.8 * scale);
+
+    const distanceAuSol = Math.hypot(
+      this.cameraPosition.x - this.crystalPosition.x,
+      this.cameraPosition.z - this.crystalPosition.z
+    );
+    if (!this.doorOpening && distanceAuSol <= 1.6) {
+      this.doorOpening = true;
+      if (effectsAudioEnabled) {
+        stoneSlideAudio.currentTime = 0;
+        stoneSlideAudio.volume = 0.9;
+        stoneSlideAudio.play().catch((error) => {
+          console.error("Le son du portail n'a pas pu démarrer.", error);
+        });
+      }
+    }
+    if (this.doorOpening) {
+      this.doorOpenProgress = Math.min(1, this.doorOpenProgress + delta / 4000);
+    }
+
+    const ouverture = this.doorOpenProgress * this.doorOpenProgress * (3 - 2 * this.doorOpenProgress);
+    for (const neon of this.neonGroups) {
+      neon.element.object3D.position.y = neon.y - neon.drop * ouverture;
+    }
   },
 });
