@@ -3,6 +3,11 @@ import AFRAME from "aframe";
 import "./style.css";
 
 const THREE = AFRAME.THREE; // à utiliser dans vos composants
+const sceneWorld = document.getElementById("scene-world");
+
+function getSceneScale() {
+  return sceneWorld && sceneWorld.object3D ? sceneWorld.object3D.scale.x : 1;
+}
 
 const music = document.getElementById("music");
 const musicToggle = document.getElementById("music-toggle");
@@ -12,7 +17,7 @@ let spatialAudioContext;
 let spatialSoundsStarted = false;
 let effectsAudioEnabled = false;
 
-function createSpatialBuzz(context, { position, frequency, filterFrequency, volume, waveform }) {
+function createSpatialBuzz(context, { position, frequency, filterFrequency, volume, waveform, refDistance, maxDistance }) {
   const oscillator = context.createOscillator();
   const filter = context.createBiquadFilter();
   const gain = context.createGain();
@@ -25,8 +30,8 @@ function createSpatialBuzz(context, { position, frequency, filterFrequency, volu
   gain.gain.value = volume;
   panner.panningModel = "HRTF";
   panner.distanceModel = "inverse";
-  panner.refDistance = 4;
-  panner.maxDistance = 60;
+  panner.refDistance = refDistance;
+  panner.maxDistance = maxDistance;
   panner.rolloffFactor = 0.8;
 
   if (panner.positionX) {
@@ -50,19 +55,24 @@ async function startSpatialSounds() {
   }
 
   if (!spatialSoundsStarted) {
+    const scale = getSceneScale();
     createSpatialBuzz(spatialAudioContext, {
-      position: [-2.1, 3.4, -1.5],
+      position: [-2.1 * scale, 3.4 * scale, -1.5 * scale],
       frequency: 60,
       filterFrequency: 220,
       volume: 0.01,
       waveform: "sawtooth",
+      refDistance: 4 * scale,
+      maxDistance: 60 * scale,
     });
     createSpatialBuzz(spatialAudioContext, {
-      position: [-3.2, 2.8, -33],
+      position: [-3.2 * scale, 2.8 * scale, -33 * scale],
       frequency: 120,
       filterFrequency: 700,
       volume: 0.008,
       waveform: "square",
+      refDistance: 4 * scale,
+      maxDistance: 60 * scale,
     });
     spatialSoundsStarted = true;
   }
@@ -352,6 +362,7 @@ AFRAME.registerComponent("proximity-lights", {
     this.cameraPosition = new THREE.Vector3();
     this.lightPosition = new THREE.Vector3();
     this.closestPosition = new THREE.Vector3();
+    this.worldScale = new THREE.Vector3();
     this.proximityLight = new THREE.PointLight(0xe4deff, 0, 14, 2);
     this.el.sceneEl.object3D.add(this.proximityLight);
 
@@ -387,6 +398,13 @@ AFRAME.registerComponent("proximity-lights", {
     const camera = this.el.sceneEl.camera;
     if (!camera) return;
 
+    this.el.object3D.getWorldScale(this.worldScale);
+    const scale = this.worldScale.x || 1;
+    const detectionRange = 8 * scale;
+    const fadeRange = 5.5 * scale;
+    this.proximityLight.distance = 14 * scale;
+    this.glow.scale.set(3.5 * scale, 3.5 * scale, 1);
+
     camera.getWorldPosition(this.cameraPosition);
     let closestLight = null;
     let closestMaterial = null;
@@ -398,7 +416,7 @@ AFRAME.registerComponent("proximity-lights", {
 
       lueur.object3D.getWorldPosition(this.lightPosition);
       const distance = this.cameraPosition.distanceTo(this.lightPosition);
-      const proximite = THREE.MathUtils.clamp((8 - distance) / 5.5, 0, 1);
+      const proximite = THREE.MathUtils.clamp((detectionRange - distance) / fadeRange, 0, 1);
       const fondu = proximite * proximite * (3 - 2 * proximite);
       const intensite = 0.25 + fondu * 8;
 
@@ -415,8 +433,8 @@ AFRAME.registerComponent("proximity-lights", {
       }
     }
 
-    if (closestLight && closestDistance < 8) {
-      const proximite = THREE.MathUtils.clamp((8 - closestDistance) / 5.5, 0, 1);
+    if (closestLight && closestDistance < detectionRange) {
+      const proximite = THREE.MathUtils.clamp((detectionRange - closestDistance) / fadeRange, 0, 1);
       const fondu = proximite * proximite * (3 - 2 * proximite);
       this.proximityLight.position.copy(this.closestPosition);
       this.proximityLight.color.copy(closestMaterial.emissive);
@@ -442,6 +460,83 @@ AFRAME.registerComponent("proximity-lights", {
   },
 });
 
+AFRAME.registerComponent("temple-awakening", {
+  init() {
+    this.activated = false;
+    this.progress = 0;
+    this.duration = 10000;
+    this.darkColor = new THREE.Color("#0B1533");
+    this.cores = Array.from(this.el.querySelectorAll(".temple-core")).map((el) => ({
+      el,
+      maxEmission: Number(el.getAttribute("data-max-emission")),
+      targetColor: new THREE.Color(el.getAttribute("data-target-color")),
+    }));
+    this.halos = Array.from(this.el.querySelectorAll(".temple-halo")).map((el) => ({
+      el,
+      maxOpacity: Number(el.getAttribute("data-max-opacity")),
+    }));
+    this.beams = Array.from(this.el.querySelectorAll(".temple-beam")).map((el, index) => ({
+      el,
+      index,
+      baseY: Number(el.getAttribute("data-base-y")),
+      halfHeight: Number(el.getAttribute("data-half-height")),
+      maxOpacity: Number(el.getAttribute("data-max-opacity")),
+      maxScaleY: Number(el.getAttribute("data-max-scale-y")),
+    }));
+    this.pointLights = Array.from(this.el.querySelectorAll(".temple-point-light")).map((el) => ({
+      el,
+      maxIntensity: Number(el.getAttribute("data-max-intensity")),
+    }));
+    this.onTempleActivate = () => {
+      this.activated = true;
+    };
+    this.el.addEventListener("temple-activate", this.onTempleActivate);
+  },
+
+  tick(time, delta) {
+    if (!this.activated || this.progress >= 1) return;
+
+    this.progress = Math.min(1, this.progress + delta / this.duration);
+    const progression = this.progress * this.progress * (3 - 2 * this.progress);
+
+    for (const core of this.cores) {
+      const mesh = core.el.getObject3D("mesh");
+      if (!mesh) continue;
+
+      mesh.material.color.copy(this.darkColor).lerp(core.targetColor, progression);
+      if (mesh.material.emissive) {
+        mesh.material.emissiveIntensity = core.maxEmission * progression;
+      }
+    }
+
+    for (const halo of this.halos) {
+      const mesh = halo.el.getObject3D("mesh");
+      if (mesh) mesh.material.opacity = halo.maxOpacity * progression;
+    }
+
+    for (const beam of this.beams) {
+      const delay = beam.index * 0.1;
+      const beamProgress = THREE.MathUtils.clamp((this.progress - delay) / (1 - delay), 0, 1);
+      const fondu = beamProgress * beamProgress * (3 - 2 * beamProgress);
+      const mesh = beam.el.getObject3D("mesh");
+      if (mesh) mesh.material.opacity = beam.maxOpacity * fondu;
+
+      const scaleY = 0.08 + (beam.maxScaleY - 0.08) * fondu;
+      beam.el.object3D.scale.y = scaleY;
+      beam.el.object3D.position.y = beam.baseY + beam.halfHeight * scaleY;
+    }
+
+    for (const source of this.pointLights) {
+      const light = source.el.getObject3D("light");
+      if (light) light.intensity = source.maxIntensity * progression;
+    }
+  },
+
+  remove() {
+    this.el.removeEventListener("temple-activate", this.onTempleActivate);
+  },
+});
+
 // ---------- PORTAIL : porte en pierres avec néons violets ----------
 // Pierres de tailles et couleurs aléatoires ; l'apparence vient des mixins "pierre-*", "neon", etc. (<a-assets>).
 AFRAME.registerComponent("portail", {
@@ -453,6 +548,9 @@ AFRAME.registerComponent("portail", {
   init() {
     this.cameraPosition = new THREE.Vector3();
     this.crystalPosition = new THREE.Vector3();
+    this.portalPosition = new THREE.Vector3();
+    this.parentScale = new THREE.Vector3();
+    this.portalWorldScale = new THREE.Vector3();
     this.audioTriggerPosition = new THREE.Vector3();
     this.neonGroups = [];
     this.doorOpening = false;
@@ -461,6 +559,7 @@ AFRAME.registerComponent("portail", {
     this.crystalAudioTriggered = false;
     this.crystalAudioStartDistance = 0;
     this.audioTrigger = null;
+    this.templeActivated = false;
 
     const { largeur, hauteur } = this.data;
     const rand = (a, b) => a + Math.random() * (b - a);
@@ -565,7 +664,7 @@ AFRAME.registerComponent("portail", {
 
     // Vraie lumière violette qui éclaire les pierres et les dalles
     ajouter({
-      light: "type: point; color: #A998EC; intensity: 1; distance: 10; decay: 2",
+      light: "type: point; color: #A998EC; intensity: 1; distance: 5; decay: 2",
       position: `0 ${f(hauteur * 0.55)} 1.6`,
     });
 
@@ -620,7 +719,7 @@ AFRAME.registerComponent("portail", {
       cristal
     );
     this.crystalLightEntity = ajouter(
-      { light: "type: point; color: #E4DEFF; intensity: 1; distance: 7; decay: 2", position: "0 2.1 0" },
+      { light: "type: point; color: #E4DEFF; intensity: 1; distance: 3.5; decay: 2", position: "0 2.1 0" },
       socle
     );
 
@@ -647,6 +746,9 @@ AFRAME.registerComponent("portail", {
     camera.getWorldPosition(this.cameraPosition);
     this.crystal.object3D.getWorldPosition(this.crystalPosition);
     const distance = this.cameraPosition.distanceTo(this.crystalPosition);
+    const sceneScale = this.el.object3D.parent
+      ? this.el.object3D.parent.getWorldScale(this.parentScale).x
+      : 1;
     if (!this.audioTrigger) {
       this.audioTrigger = this.el.sceneEl.querySelector("#crystal-audio-trigger");
     }
@@ -657,13 +759,13 @@ AFRAME.registerComponent("portail", {
         this.cameraPosition.x - this.audioTriggerPosition.x,
         this.cameraPosition.z - this.audioTriggerPosition.z
       );
-      if (distanceAuSolDuDeclencheur <= 2.4) {
+      if (distanceAuSolDuDeclencheur <= 2.4 * sceneScale) {
         this.crystalAudioTriggered = true;
         this.crystalAudioStartDistance = distance;
       }
     }
 
-    const approche = THREE.MathUtils.clamp((8 - distance) / 6.5, 0, 1);
+    const approche = THREE.MathUtils.clamp((8 * sceneScale - distance) / (6.5 * sceneScale), 0, 1);
     const intensiteCristal = approche * approche * (3 - 2 * approche);
     const crystalMesh = this.crystal.getObject3D("mesh");
 
@@ -673,7 +775,8 @@ AFRAME.registerComponent("portail", {
 
     if (effectsAudioEnabled && this.crystalAudioTriggered) {
       const progressionSon = THREE.MathUtils.clamp(
-        (this.crystalAudioStartDistance - distance) / Math.max(this.crystalAudioStartDistance - 1.5, 1),
+        (this.crystalAudioStartDistance - distance) /
+          Math.max(this.crystalAudioStartDistance - 1.5 * sceneScale, sceneScale),
         0,
         1
       );
@@ -711,7 +814,7 @@ AFRAME.registerComponent("portail", {
       this.cameraPosition.x - this.crystalPosition.x,
       this.cameraPosition.z - this.crystalPosition.z
     );
-    if (!this.doorOpening && distanceAuSol <= 1.6) {
+    if (!this.doorOpening && distanceAuSol <= 1.6 * sceneScale) {
       this.doorOpening = true;
       if (effectsAudioEnabled) {
         stoneSlideAudio.currentTime = 0;
@@ -728,6 +831,19 @@ AFRAME.registerComponent("portail", {
     const ouverture = this.doorOpenProgress * this.doorOpenProgress * (3 - 2 * this.doorOpenProgress);
     for (const neon of this.neonGroups) {
       neon.element.object3D.position.y = neon.y - neon.drop * ouverture;
+    }
+
+    if (!this.templeActivated && this.doorOpenProgress >= 1) {
+      this.el.object3D.getWorldPosition(this.portalPosition);
+      this.el.object3D.getWorldScale(this.portalWorldScale);
+      const demiOuverture = (this.data.largeur * this.portalWorldScale.x) / 2;
+      const dansOuverture = Math.abs(this.cameraPosition.x - this.portalPosition.x) < demiOuverture;
+      const aTraverse = this.cameraPosition.z < this.portalPosition.z - 0.75 * sceneScale;
+
+      if (dansOuverture && aTraverse) {
+        this.templeActivated = true;
+        this.el.sceneEl.emit("temple-activate");
+      }
     }
   },
 });
